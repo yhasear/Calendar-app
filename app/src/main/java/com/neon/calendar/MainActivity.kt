@@ -43,7 +43,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -955,6 +957,17 @@ fun YearOverviewScreen(
     onChangeYear: (Int) -> Unit,
     onSelectMonth: (YearMonth) -> Unit
 ) {
+    val density = LocalDensity.current
+    val miniFontSize = with(density) { 7.5.dp.toSp() }
+    val miniTextStyle = remember(miniFontSize) {
+        TextStyle(
+            fontSize = miniFontSize,
+            lineHeight = miniFontSize,
+            fontFeatureSettings = "tnum",
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        )
+    }
+
     val eventDatesInYear = remember(events.toList(), year) {
         events.filter { it.date.year == year }.map { it.date }.toSet()
     }
@@ -963,7 +976,7 @@ fun YearOverviewScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 12.dp)
             .padding(bottom = 120.dp)
     ) {
         // Year Switcher Bar
@@ -991,8 +1004,8 @@ fun YearOverviewScreen(
         // 4 Rows x 3 Columns of Mini-Months
         for (row in 0 until 4) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 for (col in 0 until 3) {
                     val monthNum = row * 3 + col + 1
@@ -1002,30 +1015,35 @@ fun YearOverviewScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.85f else 0.98f))
                             .border(
                                 width = if (isCurrentMonth) 1.2.dp else 0.6.dp,
                                 color = if (isCurrentMonth) accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-                                shape = RoundedCornerShape(18.dp)
+                                shape = RoundedCornerShape(16.dp)
                             )
                             .clickable { onSelectMonth(ym) }
-                            .padding(10.dp)
+                            .padding(horizontal = 6.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = ym.month.getDisplayName(JavaTextStyle.SHORT, Locale.getDefault()),
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isCurrentMonth) accent else MaterialTheme.colorScheme.onBackground
+                            color = if (isCurrentMonth) accent else MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(start = 2.dp)
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(5.dp))
 
                         val firstOffset = ym.atDay(1).dayOfWeek.value % 7
                         val daysInMonth = ym.lengthOfMonth()
-                        val miniRows = (firstOffset + daysInMonth + 6) / 7
 
-                        for (mr in 0 until miniRows) {
-                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                        // Fixed 6 rows keeps all 12 cards perfectly aligned
+                        for (mr in 0 until 6) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 1.dp)
+                            ) {
                                 for (mc in 0 until 7) {
                                     val d = mr * 7 + mc - firstOffset + 1
                                     if (d in 1..daysInMonth) {
@@ -1048,13 +1066,15 @@ fun YearOverviewScreen(
                                         ) {
                                             Text(
                                                 text = d.toString(),
-                                                fontSize = 7.5.sp,
-                                                fontWeight = if (isToday || hasEvent) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (isToday) Color.White else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f)
+                                                style = miniTextStyle,
+                                                fontWeight = if (isToday || hasEvent) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isToday) Color.White else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         }
                                     } else {
-                                        Spacer(Modifier.weight(1f))
+                                        Box(modifier = Modifier.weight(1f).aspectRatio(1f))
                                     }
                                 }
                             }
