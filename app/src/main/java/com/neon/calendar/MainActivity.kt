@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -67,6 +68,28 @@ val AppleOrange = Color(0xFFFF9F0A)
 val ApplePurple = Color(0xFFBF5AF2)
 val ApplePalette = listOf(AppleRed, AppleBlue, AppleGreen, AppleOrange, ApplePurple)
 val AppleTagNames = listOf("Personal", "Work", "Health", "Focus", "Social")
+
+enum class AccentTheme(val title: String, val primary: Color, val secondary: Color) {
+    APPLE_RED("Apple Red", Color(0xFFFF3B30), Color(0xFFFF6961)),
+    ELECTRIC_BLUE("Electric Blue", Color(0xFF0A84FF), Color(0xFF5AC8FA)),
+    EMERALD("Emerald", Color(0xFF30D158), Color(0xFF63E6BE)),
+    MIDNIGHT_GOLD("Midnight Gold", Color(0xFFFF9F0A), Color(0xFFFFD60A)),
+    COSMIC_PURPLE("Cosmic Purple", Color(0xFFBF5AF2), Color(0xFF9D4EDD))
+}
+
+enum class DayShapeStyle(val title: String) {
+    SQUIRCLE("Squircle"),
+    CIRCLE("Circle"),
+    SWISS("Swiss Tile"),
+    RING("Neon Ring");
+
+    fun toShape(): Shape = when (this) {
+        SQUIRCLE -> RoundedCornerShape(12.dp)
+        CIRCLE -> CircleShape
+        SWISS -> RoundedCornerShape(6.dp)
+        RING -> RoundedCornerShape(13.dp)
+    }
+}
 
 enum class CalendarTab(val label: String, val icon: ImageVector) {
     MONTH("Month", Icons.Rounded.CalendarMonth),
@@ -100,12 +123,32 @@ data class CalendarEvent(
     }
 }
 
-object EventStore {
-    private const val PREFS = "neon_calendar_v3"
-    private const val KEY = "events_json"
+object AppStore {
+    private const val PREFS = "neon_calendar_v4"
+    private const val KEY_EVENTS = "events_json"
+    private const val KEY_THEME = "accent_theme"
+    private const val KEY_SHAPE = "day_shape"
 
-    fun load(context: Context): List<CalendarEvent> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+    fun loadTheme(context: Context): AccentTheme {
+        val idx = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_THEME, 0)
+        return AccentTheme.entries.getOrElse(idx) { AccentTheme.APPLE_RED }
+    }
+
+    fun saveTheme(context: Context, theme: AccentTheme) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_THEME, theme.ordinal).apply()
+    }
+
+    fun loadShape(context: Context): DayShapeStyle {
+        val idx = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_SHAPE, 0)
+        return DayShapeStyle.entries.getOrElse(idx) { DayShapeStyle.SQUIRCLE }
+    }
+
+    fun saveShape(context: Context, shape: DayShapeStyle) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_SHAPE, shape.ordinal).apply()
+    }
+
+    fun loadEvents(context: Context): List<CalendarEvent> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_EVENTS, null)
             ?: return defaultEvents()
         return try {
             val arr = JSONArray(raw)
@@ -129,7 +172,7 @@ object EventStore {
         }
     }
 
-    fun save(context: Context, events: List<CalendarEvent>) {
+    fun saveEvents(context: Context, events: List<CalendarEvent>) {
         val arr = JSONArray()
         events.forEach { e ->
             arr.put(JSONObject().apply {
@@ -146,16 +189,16 @@ object EventStore {
             })
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY, arr.toString()).apply()
+            .edit().putString(KEY_EVENTS, arr.toString()).apply()
     }
 
     private fun defaultEvents(): List<CalendarEvent> {
         val today = LocalDate.now()
         return listOf(
-            CalendarEvent(1L, today, "Design Architecture", 9, 30, 90, false, "Studio A", "Liquid glass & motion polish", 1),
-            CalendarEvent(2L, today, "Deep Work Sprint", 13, 0, 120, false, "Home Office", "Ship v3.0 flagship build", 4),
-            CalendarEvent(3L, today, "Evening Conditioning", 18, 0, 60, false, "Equinox", "Strength & mobility", 2),
-            CalendarEvent(4L, today.plusDays(1), "Neon v3.0 Release", 10, 0, 60, true, "GitHub Actions", "Automated APK delivery", 0)
+            CalendarEvent(1L, today, "Design Architecture", 9, 30, 90, false, "Studio A", "Year View & Shape Studio", 1),
+            CalendarEvent(2L, today, "Deep Work Sprint", 13, 0, 120, false, "Home Office", "Ship v4.0 flagship build", 4),
+            CalendarEvent(3L, today, "Evening Conditioning", 18, 0, 60, false, "Gym", "Strength & mobility", 2),
+            CalendarEvent(4L, today.plusDays(2), "Neon v4.0 Release", 10, 0, 60, true, "GitHub Actions", "Automated APK delivery", 0)
         )
     }
 }
@@ -168,19 +211,34 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         )
         setContent {
-            NeonFlagshipTheme {
-                NeonCalendarV3()
+            val context = LocalContext.current
+            var accentTheme by remember { mutableStateOf(AppStore.loadTheme(context)) }
+            var dayShape by remember { mutableStateOf(AppStore.loadShape(context)) }
+
+            NeonFlagshipTheme(accent = accentTheme.primary) {
+                NeonCalendarV4(
+                    accentTheme = accentTheme,
+                    dayShape = dayShape,
+                    onThemeChange = {
+                        accentTheme = it
+                        AppStore.saveTheme(context, it)
+                    },
+                    onShapeChange = {
+                        dayShape = it
+                        AppStore.saveShape(context, it)
+                    }
+                )
             }
         }
     }
 }
 
 @Composable
-fun NeonFlagshipTheme(content: @Composable () -> Unit) {
+fun NeonFlagshipTheme(accent: Color, content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val scheme = if (dark) {
         darkColorScheme(
-            primary = AppleRed,
+            primary = accent,
             background = Color(0xFF000000),
             surface = Color(0xFF141416),
             surfaceVariant = Color(0xFF242426),
@@ -191,7 +249,7 @@ fun NeonFlagshipTheme(content: @Composable () -> Unit) {
         )
     } else {
         lightColorScheme(
-            primary = AppleRed,
+            primary = accent,
             background = Color(0xFFF5F5F7),
             surface = Color(0xFFFFFFFF),
             surfaceVariant = Color(0xFFE9E9EE),
@@ -205,11 +263,17 @@ fun NeonFlagshipTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun NeonCalendarV3() {
+fun NeonCalendarV4(
+    accentTheme: AccentTheme,
+    dayShape: DayShapeStyle,
+    onThemeChange: (AccentTheme) -> Unit,
+    onShapeChange: (DayShapeStyle) -> Unit
+) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val isDark = isSystemInDarkTheme()
+    val accent = accentTheme.primary
 
     val today = remember { LocalDate.now() }
     val baseMonth = remember { YearMonth.from(today) }
@@ -221,16 +285,20 @@ fun NeonCalendarV3() {
 
     var activeTab by remember { mutableStateOf(CalendarTab.MONTH) }
     var selectedDate by remember { mutableStateOf(today) }
+    var showYearView by remember { mutableStateOf(false) }
+    var yearViewYear by remember { mutableStateOf(today.year) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var showAppearanceSheet by remember { mutableStateOf(false) }
     var editingEvent by remember { mutableStateOf<CalendarEvent?>(null) }
     var showEditorSheet by remember { mutableStateOf(false) }
 
-    val events = remember { mutableStateListOf<CalendarEvent>().apply { addAll(EventStore.load(context)) } }
-    fun persist() = EventStore.save(context, events)
+    val events = remember { mutableStateListOf<CalendarEvent>().apply { addAll(AppStore.loadEvents(context)) } }
+    fun persist() = AppStore.saveEvents(context, events)
 
     val dayEvents = remember(events.toList(), selectedDate) {
-        events.filter { it.date == selectedDate }.sortedWith(compareByDescending<CalendarEvent> { it.isAllDay }.thenBy { it.startHour * 60 + it.startMinute })
+        events.filter { it.date == selectedDate }
+            .sortedWith(compareByDescending<CalendarEvent> { it.isAllDay }.thenBy { it.startHour * 60 + it.startMinute })
     }
 
     val searchResults = remember(events.toList(), searchQuery) {
@@ -247,20 +315,20 @@ fun NeonCalendarV3() {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Subtle Ambient Aura Glow at Top
+        // Dynamic Ambient Aura synced with Custom Theme
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(240.dp)
+                .height(260.dp)
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            AppleRed.copy(alpha = if (isDark) 0.14f else 0.08f),
-                            AppleBlue.copy(alpha = if (isDark) 0.06f else 0.03f),
+                            accent.copy(alpha = if (isDark) 0.18f else 0.10f),
+                            accentTheme.secondary.copy(alpha = if (isDark) 0.07f else 0.04f),
                             Color.Transparent
                         ),
-                        center = Offset(200f, 0f),
-                        radius = 850f
+                        center = Offset(220f, 0f),
+                        radius = 900f
                     )
                 )
         )
@@ -280,75 +348,97 @@ fun NeonCalendarV3() {
             ) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = if (activeTab == CalendarTab.MONTH) displayedMonth.year.toString() else selectedDate.year.toString(),
-                            color = AppleRed,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp
-                        )
+                        // Tappable Year Pill -> Opens Year View
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(accent.copy(alpha = 0.14f))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    yearViewYear = displayedMonth.year
+                                    showYearView = !showYearView
+                                }
+                                .padding(horizontal = 10.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (showYearView) yearViewYear.toString()
+                                else if (activeTab == CalendarTab.MONTH) displayedMonth.year.toString()
+                                else selectedDate.year.toString(),
+                                color = accent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Icon(
+                                if (showYearView) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Year View",
+                                tint = accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
                         Spacer(Modifier.width(8.dp))
+
                         // Live Today Pill
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(AppleRed.copy(alpha = 0.14f))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showYearView = false
                                     selectedDate = today
                                     scope.launch { pagerState.animateScrollToPage(initialPage) }
                                 }
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
                         ) {
                             Text(
                                 text = "Today",
-                                color = AppleRed,
+                                color = MaterialTheme.colorScheme.onBackground,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
+
+                    Spacer(Modifier.height(2.dp))
+
                     Text(
-                        text = when (activeTab) {
-                            CalendarTab.MONTH -> displayedMonth.month.getDisplayName(JavaTextStyle.FULL, Locale.getDefault())
-                            CalendarTab.TIMELINE -> "${selectedDate.month.getDisplayName(JavaTextStyle.SHORT, Locale.getDefault())} ${selectedDate.dayOfMonth}"
-                            CalendarTab.AGENDA -> "Schedule"
+                        text = when {
+                            showYearView -> "Year Overview"
+                            activeTab == CalendarTab.MONTH -> displayedMonth.month.getDisplayName(JavaTextStyle.FULL, Locale.getDefault())
+                            activeTab == CalendarTab.TIMELINE -> "${selectedDate.month.getDisplayName(JavaTextStyle.SHORT, Locale.getDefault())} ${selectedDate.dayOfMonth}"
+                            else -> "Schedule"
                         },
-                        fontSize = 32.sp,
+                        fontSize = 31.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.9).sp,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                 }
 
-                // Glass Search Button
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.85f else 0.95f))
-                        .border(
-                            0.6.dp,
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = if (isDark) 0.2f else 0.9f),
-                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                                )
-                            ),
-                            CircleShape
-                        )
-                        .clickable {
+                // Right Glass Action Buttons (Theme Studio + Search)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassCircleButton(
+                        icon = Icons.Rounded.Palette,
+                        tint = accent,
+                        isDark = isDark,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showAppearanceSheet = true
+                        }
+                    )
+                    GlassCircleButton(
+                        icon = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        isDark = isDark,
+                        onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             showSearch = !showSearch
                             if (!showSearch) searchQuery = ""
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
-                        contentDescription = "Search",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(20.dp)
+                        }
                     )
                 }
             }
@@ -379,7 +469,7 @@ fun NeonCalendarV3() {
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             singleLine = true,
-                            cursorBrush = SolidColor(AppleRed),
+                            cursorBrush = SolidColor(accent),
                             textStyle = TextStyle(color = MaterialTheme.colorScheme.onBackground, fontSize = 15.sp),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -387,7 +477,7 @@ fun NeonCalendarV3() {
                 }
             }
 
-            // Main Content Switcher
+            // Main Content
             if (showSearch && searchQuery.isNotBlank()) {
                 LazyColumn(
                     modifier = Modifier.weight(1f).padding(horizontal = 20.dp),
@@ -406,6 +496,23 @@ fun NeonCalendarV3() {
                         )
                     }
                 }
+            } else if (showYearView) {
+                YearOverviewScreen(
+                    year = yearViewYear,
+                    today = today,
+                    events = events,
+                    accent = accent,
+                    isDark = isDark,
+                    onChangeYear = { yearViewYear = it },
+                    onSelectMonth = { ym ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val diffMonths = (ym.year - baseMonth.year) * 12 + (ym.monthValue - baseMonth.monthValue)
+                        showYearView = false
+                        activeTab = CalendarTab.MONTH
+                        selectedDate = if (ym == YearMonth.from(today)) today else ym.atDay(1)
+                        scope.launch { pagerState.scrollToPage(initialPage + diffMonths) }
+                    }
+                )
             } else {
                 AnimatedContent(
                     targetState = activeTab,
@@ -421,19 +528,19 @@ fun NeonCalendarV3() {
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 4.dp)
-                                        .clip(RoundedCornerShape(24.dp))
-                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.78f else 0.96f))
+                                        .clip(RoundedCornerShape(26.dp))
+                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.80f else 0.96f))
                                         .border(
                                             width = 0.7.dp,
                                             brush = Brush.verticalGradient(
                                                 listOf(
-                                                    Color.White.copy(alpha = if (isDark) 0.16f else 1f),
+                                                    Color.White.copy(alpha = if (isDark) 0.18f else 1f),
                                                     MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                                                 )
                                             ),
-                                            shape = RoundedCornerShape(24.dp)
+                                            shape = RoundedCornerShape(26.dp)
                                         )
-                                        .padding(vertical = 12.dp)
+                                        .padding(vertical = 14.dp)
                                 ) {
                                     Column {
                                         val days = listOf("S", "M", "T", "W", "T", "F", "S")
@@ -445,19 +552,23 @@ fun NeonCalendarV3() {
                                                     textAlign = TextAlign.Center,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = if (idx == 0 || idx == 6) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                                    color = if (idx == 0 || idx == 6) accent.copy(alpha = 0.7f)
                                                     else MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                         }
-                                        Spacer(Modifier.height(6.dp))
+                                        Spacer(Modifier.height(8.dp))
                                         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth()) { page ->
                                             val month = baseMonth.plusMonths((page - initialPage).toLong())
-                                            FlagshipMonthGrid(
+                                            RedesignedMonthGrid(
                                                 month = month,
                                                 today = today,
                                                 selectedDate = selectedDate,
                                                 events = events,
+                                                accent = accent,
+                                                accentSecondary = accentTheme.secondary,
+                                                dayShape = dayShape,
+                                                isDark = isDark,
                                                 onSelect = { date ->
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     selectedDate = date
@@ -486,8 +597,8 @@ fun NeonCalendarV3() {
                                     Text(
                                         text = "${dayEvents.size} ${if (dayEvents.size == 1) "event" else "events"}",
                                         fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = AppleRed
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = accent
                                     )
                                 }
 
@@ -520,6 +631,8 @@ fun NeonCalendarV3() {
                                 selectedDate = selectedDate,
                                 today = today,
                                 events = dayEvents,
+                                accent = accent,
+                                dayShape = dayShape,
                                 isDark = isDark,
                                 onSelectDate = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -573,7 +686,6 @@ fun NeonCalendarV3() {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Segmented Glass Pill
             Row(
                 modifier = Modifier
                     .shadow(18.dp, RoundedCornerShape(50), ambientColor = Color.Black.copy(alpha = 0.25f))
@@ -596,9 +708,9 @@ fun NeonCalendarV3() {
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 CalendarTab.entries.forEach { tab ->
-                    val selected = activeTab == tab
+                    val selected = !showYearView && activeTab == tab
                     val bgColor by animateColorAsState(
-                        if (selected) AppleRed else Color.Transparent,
+                        if (selected) accent else Color.Transparent,
                         label = "dockBg"
                     )
                     Row(
@@ -610,6 +722,7 @@ fun NeonCalendarV3() {
                                 indication = null
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showYearView = false
                                 activeTab = tab
                             }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -638,9 +751,9 @@ fun NeonCalendarV3() {
             Box(
                 modifier = Modifier
                     .size(52.dp)
-                    .shadow(18.dp, CircleShape, ambientColor = AppleRed.copy(alpha = 0.45f))
+                    .shadow(18.dp, CircleShape, ambientColor = accent.copy(alpha = 0.45f))
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(AppleRed, Color(0xFFFF5E57))))
+                    .background(Brush.linearGradient(listOf(accent, accentTheme.secondary)))
                     .border(0.8.dp, Color.White.copy(alpha = 0.35f), CircleShape)
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -654,10 +767,28 @@ fun NeonCalendarV3() {
         }
     }
 
+    if (showAppearanceSheet) {
+        AppearanceStudioSheet(
+            currentTheme = accentTheme,
+            currentShape = dayShape,
+            isDark = isDark,
+            onSelectTheme = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onThemeChange(it)
+            },
+            onSelectShape = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onShapeChange(it)
+            },
+            onDismiss = { showAppearanceSheet = false }
+        )
+    }
+
     if (showEditorSheet) {
         FlagshipEventSheet(
             initialEvent = editingEvent,
             defaultDate = selectedDate,
+            accent = accent,
             isDark = isDark,
             onDismiss = { showEditorSheet = false },
             onSave = { saved ->
@@ -676,16 +807,45 @@ fun NeonCalendarV3() {
 }
 
 @Composable
-fun FlagshipMonthGrid(
+fun GlassCircleButton(icon: ImageVector, tint: Color, isDark: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.85f else 0.96f))
+            .border(
+                0.6.dp,
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (isDark) 0.22f else 0.95f),
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                    )
+                ),
+                CircleShape
+            )
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+fun RedesignedMonthGrid(
     month: YearMonth,
     today: LocalDate,
     selectedDate: LocalDate,
     events: List<CalendarEvent>,
+    accent: Color,
+    accentSecondary: Color,
+    dayShape: DayShapeStyle,
+    isDark: Boolean,
     onSelect: (LocalDate) -> Unit
 ) {
     val firstOffset = month.atDay(1).dayOfWeek.value % 7
     val daysInMonth = month.lengthOfMonth()
     val rows = (firstOffset + daysInMonth + 6) / 7
+    val cellShape = dayShape.toShape()
 
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
         for (r in 0 until rows) {
@@ -699,23 +859,33 @@ fun FlagshipMonthGrid(
                         val isWeekend = date.dayOfWeek == DayOfWeek.SATURDAY || date.dayOfWeek == DayOfWeek.SUNDAY
                         val dayEvs = events.filter { it.date == date }
 
-                        val circleSize by animateDpAsState(
-                            targetValue = if (isSelected) 36.dp else 32.dp,
+                        val cellSize by animateDpAsState(
+                            targetValue = if (isSelected) 38.dp else 34.dp,
                             animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
                             label = "daySize"
                         )
-                        val bg by animateColorAsState(
-                            when {
-                                isSelected && isToday -> AppleRed
-                                isSelected -> MaterialTheme.colorScheme.onBackground
-                                else -> Color.Transparent
-                            },
-                            label = "dayBg"
-                        )
-                        val fg = when {
+
+                        val isRingMode = dayShape == DayShapeStyle.RING
+                        val tileBrush: Brush = when {
+                            isSelected && isToday && !isRingMode -> Brush.linearGradient(listOf(accent, accentSecondary))
+                            isSelected && !isRingMode -> SolidColor(MaterialTheme.colorScheme.onBackground)
+                            isSelected && isRingMode -> SolidColor(accent.copy(alpha = 0.16f))
+                            dayEvs.isNotEmpty() -> SolidColor(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.45f else 0.55f))
+                            else -> SolidColor(Color.Transparent)
+                        }
+
+                        val borderModifier = when {
+                            isSelected && isRingMode -> Modifier.border(2.dp, if (isToday) accent else MaterialTheme.colorScheme.onBackground, cellShape)
+                            isSelected && !isRingMode -> Modifier.border(0.8.dp, Color.White.copy(alpha = 0.35f), cellShape)
+                            isToday && !isSelected -> Modifier.border(1.2.dp, accent.copy(alpha = 0.65f), cellShape)
+                            else -> Modifier
+                        }
+
+                        val textColor = when {
+                            isSelected && isRingMode -> if (isToday) accent else MaterialTheme.colorScheme.onBackground
                             isSelected && isToday -> Color.White
                             isSelected -> MaterialTheme.colorScheme.background
-                            isToday -> AppleRed
+                            isToday -> accent
                             isWeekend -> MaterialTheme.colorScheme.onSurfaceVariant
                             else -> MaterialTheme.colorScheme.onBackground
                         }
@@ -729,29 +899,40 @@ fun FlagshipMonthGrid(
                                 ) { onSelect(date) },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Box(modifier = Modifier.height(36.dp), contentAlignment = Alignment.Center) {
+                            Box(modifier = Modifier.height(38.dp), contentAlignment = Alignment.Center) {
                                 Box(
                                     modifier = Modifier
-                                        .size(circleSize)
-                                        .clip(CircleShape)
-                                        .background(bg),
+                                        .size(cellSize)
+                                        .clip(cellShape)
+                                        .background(tileBrush)
+                                        .then(borderModifier),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = day.toString(),
-                                        fontSize = 15.sp,
-                                        fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium,
-                                        color = fg
+                                        style = TextStyle(
+                                            fontSize = 15.sp,
+                                            fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium,
+                                            fontFeatureSettings = "tnum",
+                                            color = textColor
+                                        )
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(2.dp))
+                            Spacer(Modifier.height(3.dp))
+                            // Sleek micro pill bars for events
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier.height(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.height(4.dp)
                             ) {
                                 dayEvs.take(3).forEach { ev ->
-                                    Box(Modifier.size(5.dp).clip(CircleShape).background(ev.color))
+                                    Box(
+                                        Modifier
+                                            .width(if (dayEvs.size == 1) 12.dp else 6.dp)
+                                            .height(3.5.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(ev.color)
+                                    )
                                 }
                             }
                         }
@@ -765,10 +946,286 @@ fun FlagshipMonthGrid(
 }
 
 @Composable
+fun YearOverviewScreen(
+    year: Int,
+    today: LocalDate,
+    events: List<CalendarEvent>,
+    accent: Color,
+    isDark: Boolean,
+    onChangeYear: (Int) -> Unit,
+    onSelectMonth: (YearMonth) -> Unit
+) {
+    val eventDatesInYear = remember(events.toList(), year) {
+        events.filter { it.date.year == year }.map { it.date }.toSet()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 120.dp)
+    ) {
+        // Year Switcher Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { onChangeYear(year - 1) }) {
+                Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous Year", tint = accent)
+            }
+            Text(
+                text = year.toString(),
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            IconButton(onClick = { onChangeYear(year + 1) }) {
+                Icon(Icons.Rounded.ChevronRight, contentDescription = "Next Year", tint = accent)
+            }
+        }
+
+        // 4 Rows x 3 Columns of Mini-Months
+        for (row in 0 until 4) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                for (col in 0 until 3) {
+                    val monthNum = row * 3 + col + 1
+                    val ym = YearMonth.of(year, monthNum)
+                    val isCurrentMonth = ym == YearMonth.from(today)
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.85f else 0.98f))
+                            .border(
+                                width = if (isCurrentMonth) 1.2.dp else 0.6.dp,
+                                color = if (isCurrentMonth) accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                shape = RoundedCornerShape(18.dp)
+                            )
+                            .clickable { onSelectMonth(ym) }
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = ym.month.getDisplayName(JavaTextStyle.SHORT, Locale.getDefault()),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isCurrentMonth) accent else MaterialTheme.colorScheme.onBackground
+                        )
+                        Spacer(Modifier.height(6.dp))
+
+                        val firstOffset = ym.atDay(1).dayOfWeek.value % 7
+                        val daysInMonth = ym.lengthOfMonth()
+                        val miniRows = (firstOffset + daysInMonth + 6) / 7
+
+                        for (mr in 0 until miniRows) {
+                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                                for (mc in 0 until 7) {
+                                    val d = mr * 7 + mc - firstOffset + 1
+                                    if (d in 1..daysInMonth) {
+                                        val date = ym.atDay(d)
+                                        val isToday = date == today
+                                        val hasEvent = date in eventDatesInYear
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(1f)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    when {
+                                                        isToday -> accent
+                                                        hasEvent -> accent.copy(alpha = 0.22f)
+                                                        else -> Color.Transparent
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = d.toString(),
+                                                fontSize = 7.5.sp,
+                                                fontWeight = if (isToday || hasEvent) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isToday) Color.White else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f)
+                                            )
+                                        }
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppearanceStudioSheet(
+    currentTheme: AccentTheme,
+    currentShape: DayShapeStyle,
+    isDark: Boolean,
+    onSelectTheme: (AccentTheme) -> Unit,
+    onSelectShape: (DayShapeStyle) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetBg = if (isDark) Color(0xFF0E0E10) else Color(0xFFF2F2F7)
+    val cardBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = sheetBg,
+        dragHandle = null,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Appearance Studio", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+                Text(
+                    "Done",
+                    color = currentTheme.primary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { onDismiss() }
+                )
+            }
+
+            // Accent Theme Picker
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(cardBg)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("ACCENT THEME", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    AccentTheme.entries.forEach { theme ->
+                        val active = theme == currentTheme
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.clickable { onSelectTheme(theme) }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(listOf(theme.primary, theme.secondary)))
+                                    .border(
+                                        width = if (active) 3.dp else 0.dp,
+                                        color = if (active) MaterialTheme.colorScheme.onBackground else Color.Transparent,
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (active) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = theme.title.split(" ").last(),
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) theme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Day Number Shape Picker
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(cardBg)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("CALENDAR NUMBER SHAPE", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    DayShapeStyle.entries.forEach { style ->
+                        val active = style == currentShape
+                        val previewShape = style.toShape()
+                        val isRing = style == DayShapeStyle.RING
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (active) currentTheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .border(
+                                    width = if (active) 1.4.dp else 0.6.dp,
+                                    color = if (active) currentTheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable { onSelectShape(style) }
+                                .padding(vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(previewShape)
+                                    .background(if (isRing) currentTheme.primary.copy(alpha = 0.15f) else currentTheme.primary)
+                                    .then(if (isRing) Modifier.border(2.dp, currentTheme.primary, previewShape) else Modifier),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "24",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isRing) currentTheme.primary else Color.White
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = style.title,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun TimelineScreen(
     selectedDate: LocalDate,
     today: LocalDate,
     events: List<CalendarEvent>,
+    accent: Color,
+    dayShape: DayShapeStyle,
     isDark: Boolean,
     onSelectDate: (LocalDate) -> Unit,
     onEventClick: (CalendarEvent) -> Unit
@@ -801,8 +1258,8 @@ fun TimelineScreen(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isSelected) (if (isToday) AppleRed else MaterialTheme.colorScheme.onBackground) else Color.Transparent)
+                        .clip(dayShape.toShape())
+                        .background(if (isSelected) (if (isToday) accent else MaterialTheme.colorScheme.onBackground) else Color.Transparent)
                         .clickable { onSelectDate(d) }
                         .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -817,20 +1274,22 @@ fun TimelineScreen(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = d.dayOfMonth.toString(),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = when {
-                            isSelected && isToday -> Color.White
-                            isSelected -> MaterialTheme.colorScheme.background
-                            isToday -> AppleRed
-                            else -> MaterialTheme.colorScheme.onBackground
-                        }
+                        style = TextStyle(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                            color = when {
+                                isSelected && isToday -> Color.White
+                                isSelected -> MaterialTheme.colorScheme.background
+                                isToday -> accent
+                                else -> MaterialTheme.colorScheme.onBackground
+                            }
+                        )
                     )
                 }
             }
         }
 
-        // All-Day Banner
         if (allDayEvents.isNotEmpty()) {
             Row(
                 modifier = Modifier
@@ -857,7 +1316,6 @@ fun TimelineScreen(
             }
         }
 
-        // Scrollable 24h-Style Timeline
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -894,7 +1352,6 @@ fun TimelineScreen(
                 }
             }
 
-            // Event Blocks Positioned by Hour
             timedEvents.forEach { ev ->
                 val offsetHours = (ev.startHour - startHour).coerceAtLeast(0) + (ev.startMinute / 60f)
                 val topOffset = (offsetHours * hourHeight.value).dp + 7.dp
@@ -940,7 +1397,6 @@ fun TimelineScreen(
                 }
             }
 
-            // Live Red Current-Time Indicator
             if (selectedDate == today && now.hour in startHour..endHour) {
                 val nowOffset = ((now.hour - startHour) + now.minute / 60f) * hourHeight.value
                 Canvas(
@@ -950,9 +1406,9 @@ fun TimelineScreen(
                         .offset(y = nowOffset.dp + 7.dp)
                         .height(10.dp)
                 ) {
-                    drawCircle(color = AppleRed, radius = 5.dp.toPx(), center = Offset(0f, size.height / 2))
+                    drawCircle(color = accent, radius = 5.dp.toPx(), center = Offset(0f, size.height / 2))
                     drawLine(
-                        color = AppleRed,
+                        color = accent,
                         start = Offset(0f, size.height / 2),
                         end = Offset(size.width, size.height / 2),
                         strokeWidth = 1.6.dp.toPx()
@@ -1084,6 +1540,7 @@ fun EmptyStateView() {
 fun FlagshipEventSheet(
     initialEvent: CalendarEvent?,
     defaultDate: LocalDate,
+    accent: Color,
     isDark: Boolean,
     onDismiss: () -> Unit,
     onSave: (CalendarEvent) -> Unit,
@@ -1120,7 +1577,7 @@ fun FlagshipEventSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Cancel", color = AppleRed, fontSize = 17.sp, modifier = Modifier.clickable { onDismiss() })
+                Text("Cancel", color = accent, fontSize = 17.sp, modifier = Modifier.clickable { onDismiss() })
                 Text(
                     if (initialEvent == null) "New Event" else "Edit Event",
                     fontSize = 17.sp,
@@ -1129,7 +1586,7 @@ fun FlagshipEventSheet(
                 )
                 Text(
                     "Save",
-                    color = if (title.isNotBlank()) AppleRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (title.isNotBlank()) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.clickable(enabled = title.isNotBlank()) {
@@ -1151,14 +1608,12 @@ fun FlagshipEventSheet(
                 )
             }
 
-            // Title & Location
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg)) {
-                SheetInputRow(title, { title = it }, "Title")
+                SheetInputRow(title, { title = it }, "Title", accent)
                 HorizontalDivider(Modifier.padding(start = 16.dp), 0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                SheetInputRow(location, { location = it }, "Location or Link")
+                SheetInputRow(location, { location = it }, "Location or Link", accent)
             }
 
-            // All-day + Hour + Duration Picker
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1185,7 +1640,7 @@ fun FlagshipEventSheet(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) AppleRed else MaterialTheme.colorScheme.surfaceVariant)
+                                    .background(if (selected) accent else MaterialTheme.colorScheme.surfaceVariant)
                                     .clickable { startHour = h }
                                     .padding(horizontal = 12.dp, vertical = 7.dp)
                             ) {
@@ -1220,7 +1675,6 @@ fun FlagshipEventSheet(
                 }
             }
 
-            // Color Tags & Notes
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1244,7 +1698,7 @@ fun FlagshipEventSheet(
                     }
                 }
                 HorizontalDivider(Modifier.padding(start = 16.dp), 0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                SheetInputRow(notes, { notes = it }, "Notes")
+                SheetInputRow(notes, { notes = it }, "Notes", accent)
             }
 
             if (initialEvent != null) {
@@ -1265,14 +1719,14 @@ fun FlagshipEventSheet(
 }
 
 @Composable
-fun SheetInputRow(value: String, onValueChange: (String) -> Unit, placeholder: String) {
+fun SheetInputRow(value: String, onValueChange: (String) -> Unit, placeholder: String, accent: Color) {
     Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
         if (value.isEmpty()) Text(placeholder, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
-            cursorBrush = SolidColor(AppleRed),
+            cursorBrush = SolidColor(accent),
             textStyle = TextStyle(color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp),
             modifier = Modifier.fillMaxWidth()
         )
