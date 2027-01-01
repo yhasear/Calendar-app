@@ -1,11 +1,22 @@
 package com.neon.calendar
 
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -52,6 +63,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -59,6 +72,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.TextStyle as JavaTextStyle
 import java.util.Locale
 
@@ -109,7 +123,8 @@ data class CalendarEvent(
     val isAllDay: Boolean = false,
     val location: String = "",
     val notes: String = "",
-    val colorIndex: Int = 1
+    val colorIndex: Int = 1,
+    val reminderMinutesBefore: Int = 10 // -1 = None, 0 = At time, 10, 30, 60
 ) {
     val color: Color get() = ApplePalette.getOrElse(colorIndex) { AppleBlue }
 
@@ -122,6 +137,98 @@ data class CalendarEvent(
             else -> startHour
         }
         return String.format(Locale.US, "%d:%02d %s", h, startMinute, period)
+    }
+}
+
+// Local Notification Receiver & Scheduler
+class EventNotificationReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val title = intent.getStringExtra("title") ?: "Upcoming Event"
+        val body = intent.getStringExtra("body") ?: "Scheduled in Neon Calendar"
+        val notifId = intent.getIntExtra("id", 0)
+
+        val channelId = "neon_calendar_events"
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                channelId,
+                "Event Reminders",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Notifications for scheduled Neon Calendar events"
+            }
+            nm.createNotificationChannel(channel)
+        }
+
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPending = PendingIntent.getActivity(
+            context,
+            notifId,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(contentPending)
+            .build()
+
+        nm.notify(notifId, notification)
+    }
+}
+
+object EventReminderScheduler {
+    fun schedule(context: Context, event: CalendarEvent) {
+        cancel(context, event.id)
+        if (event.reminderMinutesBefore < 0) return
+
+        val hour = if (event.isAllDay) 9 else event.startHour
+        val minute = if (event.isAllDay) 0 else event.startMinute
+        val eventMillis = event.date.atTime(hour, minute)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        val triggerAt = eventMillis - (event.reminderMinutesBefore * 60_000L)
+
+        if (triggerAt <= System.currentTimeMillis()) return
+
+        val body = buildString {
+            append(event.formattedTime())
+            if (event.location.isNotBlank()) append(" • ${event.location}")
+        }
+
+        val intent = Intent(context, EventNotificationReceiver::class.java).apply {
+            putExtra("id", event.id.toInt())
+            putExtra("title", event.title)
+            putExtra("body", body)
+        }
+        val pending = PendingIntent.getBroadcast(
+            context,
+            event.id.toInt(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+    }
+
+    fun cancel(context: Context, eventId: Long) {
+        val intent = Intent(context, EventNotificationReceiver::class.java)
+        val pending = PendingIntent.getBroadcast(
+            context,
+            eventId.toInt(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.cancel(pending)
     }
 }
 
@@ -166,7 +273,8 @@ object AppStore {
                     isAllDay = obj.optBoolean("isAllDay", false),
                     location = obj.optString("location", ""),
                     notes = obj.optString("notes", ""),
-                    colorIndex = obj.optInt("colorIndex", 1)
+                    colorIndex = obj.optInt("colorIndex", 1),
+                    reminderMinutesBefore = obj.optInt("reminderMinutesBefore", 10)
                 )
             }
         } catch (_: Exception) {
@@ -188,6 +296,7 @@ object AppStore {
                 put("location", e.location)
                 put("notes", e.notes)
                 put("colorIndex", e.colorIndex)
+                put("reminderMinutesBefore", e.reminderMinutesBefore)
             })
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -197,10 +306,10 @@ object AppStore {
     private fun defaultEvents(): List<CalendarEvent> {
         val today = LocalDate.now()
         return listOf(
-            CalendarEvent(1L, today, "Design Architecture", 9, 30, 90, false, "Studio A", "Year View & Shape Studio", 1),
-            CalendarEvent(2L, today, "Deep Work Sprint", 13, 0, 120, false, "Home Office", "Ship v4.0 flagship build", 4),
-            CalendarEvent(3L, today, "Evening Conditioning", 18, 0, 60, false, "Gym", "Strength & mobility", 2),
-            CalendarEvent(4L, today.plusDays(2), "Neon v4.0 Release", 10, 0, 60, true, "GitHub Actions", "Automated APK delivery", 0)
+            CalendarEvent(1L, today, "Design Architecture", 9, 30, 90, false, "Studio A", "Year View & Shape Studio", 1, 10),
+            CalendarEvent(2L, today, "Deep Work Sprint", 13, 0, 120, false, "Home Office", "Ship v4.1 flagship build", 4, 10),
+            CalendarEvent(3L, today, "Evening Conditioning", 18, 0, 60, false, "Gym", "Strength & mobility", 2, 30),
+            CalendarEvent(4L, today.plusDays(2), "Neon v4.1 Release", 10, 0, 60, true, "GitHub Actions", "Automated APK delivery", 0, 0)
         )
     }
 }
@@ -276,6 +385,11 @@ fun NeonCalendarV4(
     val scope = rememberCoroutineScope()
     val isDark = isSystemInDarkTheme()
     val accent = accentTheme.primary
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { }
+    )
 
     val today = remember { LocalDate.now() }
     val baseMonth = remember { YearMonth.from(today) }
@@ -794,12 +908,23 @@ fun NeonCalendarV4(
             isDark = isDark,
             onDismiss = { showEditorSheet = false },
             onSave = { saved ->
+                if (saved.reminderMinutesBefore >= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!granted) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
                 val idx = events.indexOfFirst { it.id == saved.id }
                 if (idx >= 0) events[idx] = saved else events.add(saved)
                 persist()
+                EventReminderScheduler.schedule(context, saved)
                 showEditorSheet = false
             },
             onDelete = { toDelete ->
+                EventReminderScheduler.cancel(context, toDelete.id)
                 events.removeAll { it.id == toDelete.id }
                 persist()
                 showEditorSheet = false
@@ -922,7 +1047,6 @@ fun RedesignedMonthGrid(
                                 }
                             }
                             Spacer(Modifier.height(3.dp))
-                            // Sleek micro pill bars for events
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 modifier = Modifier.height(4.dp)
@@ -979,7 +1103,6 @@ fun YearOverviewScreen(
             .padding(horizontal = 12.dp)
             .padding(bottom = 120.dp)
     ) {
-        // Year Switcher Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1001,7 +1124,6 @@ fun YearOverviewScreen(
             }
         }
 
-        // 4 Rows x 3 Columns of Mini-Months
         for (row in 0 until 4) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -1037,7 +1159,6 @@ fun YearOverviewScreen(
                         val firstOffset = ym.atDay(1).dayOfWeek.value % 7
                         val daysInMonth = ym.lengthOfMonth()
 
-                        // Fixed 6 rows keeps all 12 cards perfectly aligned
                         for (mr in 0 until 6) {
                             Row(
                                 modifier = Modifier
@@ -1127,7 +1248,6 @@ fun AppearanceStudioSheet(
                 )
             }
 
-            // Accent Theme Picker
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1175,7 +1295,6 @@ fun AppearanceStudioSheet(
                 }
             }
 
-            // Day Number Shape Picker
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1257,11 +1376,10 @@ fun TimelineScreen(
     val timedEvents = events.filter { !it.isAllDay }
     val now = remember { LocalTime.now() }
     val hourHeight = 68.dp
-    val startHour = 6
+    val startHour = 0
     val endHour = 23
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // 7-Day Interactive Strip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1352,6 +1470,7 @@ fun TimelineScreen(
                         verticalAlignment = Alignment.Top
                     ) {
                         val label = when {
+                            hour == 0 -> "12 AM"
                             hour == 12 -> "12 PM"
                             hour > 12 -> "${hour - 12} PM"
                             else -> "$hour AM"
@@ -1417,7 +1536,7 @@ fun TimelineScreen(
                 }
             }
 
-            if (selectedDate == today && now.hour in startHour..endHour) {
+            if (selectedDate == today) {
                 val nowOffset = ((now.hour - startHour) + now.minute / 60f) * hourHeight.value
                 Canvas(
                     modifier = Modifier
@@ -1491,6 +1610,15 @@ fun GlassEventCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                if (event.reminderMinutesBefore >= 0) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        Icons.Rounded.NotificationsActive,
+                        contentDescription = "Reminder set",
+                        tint = event.color.copy(alpha = 0.85f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
                 if (showDate) {
                     Spacer(Modifier.width(8.dp))
                     Box(
@@ -1573,11 +1701,29 @@ fun FlagshipEventSheet(
     var startHour by remember { mutableStateOf(initialEvent?.startHour ?: 10) }
     var duration by remember { mutableStateOf(initialEvent?.durationMinutes ?: 60) }
     var colorIndex by remember { mutableStateOf(initialEvent?.colorIndex ?: 1) }
+    var reminderMinutes by remember { mutableStateOf(initialEvent?.reminderMinutesBefore ?: 10) }
 
     val sheetBg = if (isDark) Color(0xFF0A0A0C) else Color(0xFFF2F2F7)
     val cardBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
-    val hourSlots = listOf(8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
-    val durations = listOf(30 to "30m", 60 to "1h", 90 to "1.5h", 120 to "2h")
+    val hourSlots = (0..23).toList()
+    val durations = listOf(
+        15 to "15m",
+        30 to "30m",
+        60 to "1h",
+        90 to "1.5h",
+        120 to "2h",
+        180 to "3h",
+        240 to "4h",
+        360 to "6h",
+        480 to "8h"
+    )
+    val reminderOptions = listOf(
+        -1 to "None",
+        0 to "At time",
+        10 to "10m before",
+        30 to "30m before",
+        60 to "1h before"
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1588,6 +1734,7 @@ fun FlagshipEventSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1621,7 +1768,8 @@ fun FlagshipEventSheet(
                                 isAllDay = isAllDay,
                                 location = location.trim(),
                                 notes = notes.trim(),
-                                colorIndex = colorIndex
+                                colorIndex = colorIndex,
+                                reminderMinutesBefore = reminderMinutes
                             )
                         )
                     }
@@ -1634,6 +1782,7 @@ fun FlagshipEventSheet(
                 SheetInputRow(location, { location = it }, "Location or Link", accent)
             }
 
+            // All-Day + Full 24h Picker + Expanded Durations
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1650,13 +1799,26 @@ fun FlagshipEventSheet(
 
                 if (!isAllDay) {
                     HorizontalDivider(Modifier.padding(start = 16.dp), 0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    Text(
+                        text = "START TIME (24H)",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, top = 10.dp)
+                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         hourSlots.forEach { h ->
                             val selected = startHour == h
-                            val label = if (h == 12) "12 PM" else if (h > 12) "${h - 12} PM" else "$h AM"
+                            val label = when {
+                                h == 0 -> "12 AM"
+                                h == 12 -> "12 PM"
+                                h > 12 -> "${h - 12} PM"
+                                else -> "$h AM"
+                            }
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
@@ -1668,19 +1830,27 @@ fun FlagshipEventSheet(
                             }
                         }
                     }
+
+                    Text(
+                        text = "DURATION",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, top = 2.dp)
+                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         durations.forEach { (mins, label) ->
                             val selected = duration == mins
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant)
                                     .clickable { duration = mins }
-                                    .padding(vertical = 7.dp),
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -1695,6 +1865,47 @@ fun FlagshipEventSheet(
                 }
             }
 
+            // Event Notification Reminder Picker
+            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "NOTIFICATION REMINDER",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    reminderOptions.forEach { (mins, label) ->
+                        val selected = reminderMinutes == mins
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) accent else MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { reminderMinutes = mins }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Color Tags & Notes
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
